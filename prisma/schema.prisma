@@ -1,0 +1,419 @@
+// MainStreet Handoff data model.
+// Money fields are whole US dollars (Int) unless the name says "Cents".
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  SELLER
+  BUYER
+  ADMIN
+}
+
+enum ListingStatus {
+  DRAFT
+  PENDING
+  ACTIVE
+  UNDER_CONTRACT
+  SOLD
+  HIDDEN
+}
+
+enum ListingTier {
+  FREE
+  VERIFIED
+}
+
+enum DocumentType {
+  PANDL
+  BANK_STATEMENT
+  TAX_SUMMARY
+  OTHER
+}
+
+enum NdaStatus {
+  REQUESTED
+  SIGNED
+  DECLINED
+}
+
+enum LoiStatus {
+  DRAFT
+  SENT
+  COUNTER
+  SIGNED
+  DECLINED
+}
+
+enum LoiStructure {
+  ASSET
+  STOCK
+  MIX
+}
+
+enum DealStatus {
+  OPEN
+  DUE_DILIGENCE
+  ESCROW
+  HANDOVER
+  CLOSED
+}
+
+enum PaymentType {
+  LISTING_UPGRADE
+  SUCCESS_FEE
+}
+
+enum PaymentStatus {
+  INITIATED
+  SUCCEEDED
+  FAILED
+}
+
+enum NoteSeverity {
+  INFO
+  WARNING
+  BLOCK
+}
+
+model User {
+  id            String    @id @default(cuid())
+  name          String?
+  email         String    @unique
+  emailVerified DateTime?
+  image         String?
+  passwordHash  String?
+  role          Role      @default(BUYER)
+  phone         String?
+  createdAt     DateTime  @default(now())
+
+  accounts          Account[]
+  sessions          Session[]
+  sellerProfile     SellerProfile?
+  buyerProfile      BuyerProfile?
+  listings          Listing[]
+  ndas              NDA[]              @relation("BuyerNdas")
+  loisAsBuyer       LOI[]              @relation("BuyerLois")
+  loisAsSeller      LOI[]              @relation("SellerLois")
+  dealsAsBuyer      DealRoom[]         @relation("BuyerDeals")
+  dealsAsSeller     DealRoom[]         @relation("SellerDeals")
+  payments          Payment[]
+  savedSearches     SavedSearch[]
+  notesAboutUser    AdminNote[]        @relation("NotesAboutUser")
+  authoredNotes     AdminNote[]        @relation("AuthoredNotes")
+  auditLogs         AuditLog[]
+  conciergeRequests ConciergeRequest[]
+}
+
+// --- NextAuth support models ---
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+// --- Marketplace models ---
+
+model SellerProfile {
+  id              String   @id @default(cuid())
+  userId          String   @unique
+  bio             String?  @db.Text
+  yearsInBusiness Int?
+  industries      String[] @default([])
+  location        String?
+  verified        Boolean  @default(false)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model BuyerProfile {
+  id           String   @id @default(cuid())
+  userId       String   @unique
+  bio          String?  @db.Text
+  locations    String[] @default([])
+  interests    String[] @default([])
+  prequalified Boolean  @default(false)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Listing {
+  id          String  @id @default(cuid())
+  sellerId    String
+  title       String
+  slug        String  @unique
+  description String? @db.Text
+  category    String?
+
+  // Exact address is private until an NDA is signed; public pages show city/state only.
+  address String?
+  city    String?
+  state   String?
+  zip     String?
+  lat     Float?
+  lng     Float?
+
+  yearFounded      Int?
+  employees        Int?
+  hours            String?
+  reasonForSelling String? @db.Text
+
+  // Financials (whole US dollars, trailing 12 months)
+  revenueLTM  Int?
+  cashFlowLTM Int?
+  growthTrend String?
+  seasonality String? @db.Text
+
+  // Deal terms
+  askingPrice         Int?
+  downPaymentDesired  Int?
+  sellerFinancing     Boolean @default(false)
+  financingTermMonths Int?
+  financingRate       Float?
+  contingencies       String? @db.Text
+
+  status ListingStatus @default(DRAFT)
+  tier   ListingTier   @default(FREE)
+
+  // Seller's self-attested verification checklist: { identity, ownership, compliance }
+  verificationChecklist Json?
+  // Set by an admin after reviewing documents; controls the "Verified" trust badge.
+  verified              Boolean @default(false)
+
+  draftStep      Int       @default(1)
+  viewsCount     Int       @default(0)
+  ndaCount       Int       @default(0)
+  publishedAt    DateTime?
+  lastReminderAt DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  seller     User              @relation(fields: [sellerId], references: [id], onDelete: Cascade)
+  documents  ListingDocument[]
+  ndas       NDA[]
+  lois       LOI[]
+  dealRooms  DealRoom[]
+  payments   Payment[]
+  adminNotes AdminNote[]
+
+  @@index([status])
+  @@index([category])
+  @@index([city, state])
+  @@index([state])
+  @@index([sellerId])
+  @@index([status, tier, publishedAt])
+}
+
+model ListingDocument {
+  id        String       @id @default(cuid())
+  listingId String
+  type      DocumentType @default(OTHER)
+  // Storage key (S3 object key or local file key); downloads always go
+  // through short-lived signed URLs, never a public link.
+  url       String
+  name      String?
+  sizeBytes Int?
+  verified  Boolean      @default(false)
+  uploadedAt DateTime    @default(now())
+
+  listing Listing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+
+  @@index([listingId])
+}
+
+model NDA {
+  id           String    @id @default(cuid())
+  listingId    String
+  buyerId      String
+  status       NdaStatus @default(REQUESTED)
+  signerName   String?
+  signedPdfUrl String?
+  signedAt     DateTime?
+  createdAt    DateTime  @default(now())
+
+  listing Listing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  buyer   User    @relation("BuyerNdas", fields: [buyerId], references: [id], onDelete: Cascade)
+
+  @@unique([listingId, buyerId])
+  @@index([buyerId])
+  @@index([listingId, status])
+}
+
+model LOI {
+  id        String @id @default(cuid())
+  listingId String
+  buyerId   String
+  sellerId  String
+
+  price               Int
+  structure           LoiStructure @default(ASSET)
+  downPayment         Int          @default(0)
+  financingTermMonths Int?
+  financingRate       Float?
+  contingencies       String[]     @default([])
+  timelineNotes       String?      @db.Text
+
+  status         LoiStatus @default(DRAFT)
+  signedPdfUrl   String?
+  buyerSignName  String?
+  buyerSignedAt  DateTime?
+  sellerSignName String?
+  sellerSignedAt DateTime?
+  lastActionBy   String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  listing  Listing   @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  buyer    User      @relation("BuyerLois", fields: [buyerId], references: [id], onDelete: Cascade)
+  seller   User      @relation("SellerLois", fields: [sellerId], references: [id], onDelete: Cascade)
+  dealRoom DealRoom?
+
+  @@unique([listingId, buyerId])
+  @@index([sellerId])
+  @@index([listingId, status])
+}
+
+model DealRoom {
+  id        String     @id @default(cuid())
+  listingId String
+  loiId     String?    @unique
+  buyerId   String
+  sellerId  String
+  status    DealStatus @default(OPEN)
+  // Array of { id, phase, title, done, doneAt } checklist items.
+  tasks     Json
+  notes     String?    @db.Text
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+
+  listing Listing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  loi     LOI?    @relation(fields: [loiId], references: [id])
+  buyer   User    @relation("BuyerDeals", fields: [buyerId], references: [id], onDelete: Cascade)
+  seller  User    @relation("SellerDeals", fields: [sellerId], references: [id], onDelete: Cascade)
+
+  @@index([listingId])
+  @@index([buyerId])
+  @@index([sellerId])
+}
+
+model Payment {
+  id                    String        @id @default(cuid())
+  userId                String
+  listingId             String?
+  type                  PaymentType
+  amountCents           Int
+  currency              String        @default("usd")
+  status                PaymentStatus @default(INITIATED)
+  stripeSessionId       String?       @unique
+  stripePaymentIntentId String?
+  createdAt             DateTime      @default(now())
+
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  listing Listing? @relation(fields: [listingId], references: [id])
+
+  @@index([userId])
+  @@index([listingId])
+}
+
+model AdminNote {
+  id        String       @id @default(cuid())
+  listingId String?
+  userId    String?
+  authorId  String?
+  content   String       @db.Text
+  severity  NoteSeverity @default(INFO)
+  createdAt DateTime     @default(now())
+
+  listing Listing? @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  user    User?    @relation("NotesAboutUser", fields: [userId], references: [id], onDelete: Cascade)
+  author  User?    @relation("AuthoredNotes", fields: [authorId], references: [id])
+
+  @@index([listingId])
+  @@index([userId])
+}
+
+model SavedSearch {
+  id            String    @id @default(cuid())
+  userId        String
+  name          String
+  // Serialized search filters, e.g. { q, category, state, maxPrice, financing }
+  params        Json
+  alertsEnabled Boolean   @default(true)
+  lastAlertAt   DateTime?
+  createdAt     DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model ConciergeRequest {
+  id        String   @id @default(cuid())
+  userId    String?
+  name      String
+  email     String
+  phone     String?
+  topic     String
+  message   String   @db.Text
+  status    String   @default("NEW")
+  createdAt DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String
+  action     String
+  targetType String?
+  targetId   String?
+  meta       Json?
+  createdAt  DateTime @default(now())
+
+  actor User @relation(fields: [actorId], references: [id], onDelete: Cascade)
+
+  @@index([actorId])
+  @@index([targetType, targetId])
+  @@index([createdAt])
+}

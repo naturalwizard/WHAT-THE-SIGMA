@@ -1,0 +1,93 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * MainStreet Handoff theme.
+ * Designed for older users: larger base type, high contrast (WCAG AA+),
+ * generous spacing, and very visible focus states.
+ */
+@layer base {
+  :root {
+    --background: 40 33% 98%;
+    --foreground: 215 45% 13%;
+
+    --card: 0 0% 100%;
+    --card-foreground: 215 45% 13%;
+
+    --primary: 174 65% 20%;
+    --primary-foreground: 0 0% 100%;
+
+    --secondary: 40 45% 92%;
+    --secondary-foreground: 215 45% 13%;
+
+    --muted: 40 25% 93%;
+    --muted-foreground: 215 20% 32%;
+
+    --accent: 32 95% 44%;
+    --accent-foreground: 0 0% 100%;
+
+    --destructive: 0 72% 42%;
+    --destructive-foreground: 0 0% 100%;
+
+    --success: 150 65% 25%;
+    --success-foreground: 0 0% 100%;
+
+    --warning: 40 95% 35%;
+    --warning-foreground: 0 0% 100%;
+
+    --border: 215 20% 82%;
+    --input: 215 20% 65%;
+    --ring: 174 65% 25%;
+
+    --radius: 0.5rem;
+  }
+
+  html {
+    /* Larger base type for readability; every rem-based size scales with this. */
+    font-size: 17px;
+  }
+
+  @media (min-width: 768px) {
+    html {
+      font-size: 18px;
+    }
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-family:
+      ui-sans-serif,
+      system-ui,
+      -apple-system,
+      "Segoe UI",
+      Roboto,
+      "Helvetica Neue",
+      Arial,
+      sans-serif;
+  }
+
+  /* Very visible focus states for keyboard users. */
+  :focus-visible {
+    outline: 3px solid hsl(var(--ring));
+    outline-offset: 2px;
+    border-radius: 2px;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    @apply font-semibold tracking-tight text-foreground;
+  }
+}
+
+@layer utilities {
+  .text-balance {
+    text-wrap: balance;
+  }
+}

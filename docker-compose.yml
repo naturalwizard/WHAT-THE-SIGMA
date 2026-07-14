@@ -1,0 +1,44 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: mainstreet
+    ports:
+      - "5432:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d mainstreet"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@db:5432/mainstreet?schema=public
+      NEXTAUTH_URL: http://localhost:3000
+      APP_URL: http://localhost:3000
+      NEXTAUTH_SECRET: dev-only-secret-change-me
+      EMAIL_PROVIDER: console
+      EMAIL_FROM: "MainStreet Handoff <hello@localhost>"
+      STORAGE_DRIVER: local
+      LOCAL_STORAGE_DIR: /data/uploads
+      MODERATION_MODE: post
+    volumes:
+      - uploads:/data/uploads
+    ports:
+      - "3000:3000"
+    # Seed is idempotent (upserts), so it is safe to run on every boot.
+    command: sh -c "npx prisma migrate deploy && npx prisma db seed && npm run start"
+
+volumes:
+  db-data:
+  uploads:
